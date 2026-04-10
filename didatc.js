@@ -21,7 +21,26 @@ function createTextElement(text) {
 }
 
 //Missao 1
-function render(element, container) {}
+function render(element, container) {
+  // criando o nó do DOM
+  const dom =
+    element.type === "TEXT_ELEMENT"
+      ? document.createTextNode("")
+      : document.createElement(element.type);
+
+  // atribuindo as propriedades (exceto children)
+  const isProperty = (key) => key !== "children";
+  Object.keys(element.props)
+    .filter(isProperty)
+    .forEach((name) => {
+      dom[name] = element.props[name];
+    });
+
+  // renderizando os filhos
+  element.props.children.forEach((child) => render(child, dom));
+
+  container.appendChild(dom);
+}
 
 const Didact = { createElement, render };
 
