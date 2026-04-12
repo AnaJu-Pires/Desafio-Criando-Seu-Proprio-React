@@ -7,7 +7,10 @@
   <body>
     <div id="root"></div>
 
-    <!-- <script src="didatc.js"></script> -->
-    <script type="module" src="didatc.js"></script>
+    <!-- Importando o Babel para traduzir o JSX no navegador (Didático) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Nosso App escrito em JSX (tipo text/babel com data-type="module" para suportar imports) -->
+    <script type="text/babel" data-type="module" src="app.js"></script>
   </body>
 </html>
