@@ -278,19 +278,4 @@ const Didact = { createElement, render, useState };
 export default Didact;
 
 
-// TESTE MISSÃO 4
-const container = document.getElementById("root");
 
-// Componente Funcional de Teste
-function Greeting(props) {
-  return Didact.createElement(
-    "h1",
-    { style: "color: green;" },
-    "Mission 4: Hello, ",
-    props.name,
-    "!"
-  );
-}
-
-const App = Didact.createElement(Greeting, { name: "Function Components Works!" });
-Didact.render(App, container);
