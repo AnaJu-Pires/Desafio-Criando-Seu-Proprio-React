@@ -20,32 +20,13 @@ function createTextElement(text) {
   };
 }
 
-// Missao 1
-/*
-function render(element, container) {
-  // criando o nó do DOM
-  const dom =
-    element.type === "TEXT_ELEMENT"
-      ? document.createTextNode("")
-      : document.createElement(element.type);
-
-  // atribuindo as propriedades (exceto children)
-  const isProperty = (key) => key !== "children";
-  Object.keys(element.props)
-    .filter(isProperty)
-    .forEach((name) => {
-      dom[name] = element.props[name];
-    });
-
-  // renderizando os filhos
-  element.props.children.forEach((child) => render(child, dom));
-
-  container.appendChild(dom);
-}
-*/
 
 let nextUnitOfWork = null;
 let wipRoot = null;
+let currentRoot = null;
+let deletions = null;
+let wipFiber = null;
+let hookIndex = null;
 
 function workLoop(deadline) {
   let shouldYield = false;
@@ -62,25 +43,149 @@ function workLoop(deadline) {
 }
 requestIdleCallback(workLoop);
 
+// MISSÃO 4: HOOKS E FUNCTION COMPONENTS
+function updateFunctionComponent(fiber) {
+  wipFiber = fiber;
+  hookIndex = 0;
+  wipFiber.hooks = [];
+  const children = [fiber.type(fiber.props)];
+  reconcileChildren(fiber, children);
+}
+
+function useState(initial) {
+  const oldHook =
+    wipFiber.alternate &&
+    wipFiber.alternate.hooks &&
+    wipFiber.alternate.hooks[hookIndex];
+
+  const hook = {
+    state: oldHook ? oldHook.state : initial,
+    queue: [],
+  };
+
+  const actions = oldHook ? oldHook.queue : [];
+  actions.forEach((action) => {
+    hook.state = action instanceof Function ? action(hook.state) : action;
+  });
+
+  const setState = (action) => {
+    hook.queue.push(action);
+    wipRoot = {
+      dom: currentRoot.dom,
+      props: currentRoot.props,
+      alternate: currentRoot,
+    };
+    nextUnitOfWork = wipRoot;
+    deletions = [];
+  };
+
+  wipFiber.hooks.push(hook);
+  hookIndex++;
+  return [hook.state, setState];
+}
+
+// FUNÇÕES DE DOM E COMMIT 
+
 function createDom(fiber) {
   const dom =
     fiber.type === "TEXT_ELEMENT"
       ? document.createTextNode("")
       : document.createElement(fiber.type);
+
+  updateDom(dom, {}, fiber.props);
   return dom;
 }
 
-//Missao 2 - tive que mexer no render para evitar erro
+const isEvent = (key) => key.startsWith("on");
+const isProperty = (key) => key !== "children" && !isEvent(key);
+const isNew = (prev, next) => (key) => prev[key] !== next[key];
+const isGone = (prev, next) => (key) => !(key in next);
+
+function updateDom(dom, prevProps, nextProps) {
+  // Remove eventos antigos
+  Object.keys(prevProps)
+    .filter(isEvent)
+    .filter((key) => !(key in nextProps) || isNew(prevProps, nextProps)(key))
+    .forEach((name) => {
+      const eventType = name.toLowerCase().substring(2);
+      dom.removeEventListener(eventType, prevProps[name]);
+    });
+
+  // Remove props antigas
+  Object.keys(prevProps)
+    .filter(isProperty)
+    .filter(isGone(prevProps, nextProps))
+    .forEach((name) => {
+      dom[name] = "";
+    });
+
+  // Set novas props
+  Object.keys(nextProps)
+    .filter(isProperty)
+    .filter(isNew(prevProps, nextProps))
+    .forEach((name) => {
+      dom[name] = nextProps[name];
+    });
+
+  // Adiciona novos eventos
+  Object.keys(nextProps)
+    .filter(isEvent)
+    .filter(isNew(prevProps, nextProps))
+    .forEach((name) => {
+      const eventType = name.toLowerCase().substring(2);
+      dom.addEventListener(eventType, nextProps[name]);
+    });
+}
+
+function commitRoot() {
+  deletions.forEach(commitWork);
+  commitWork(wipRoot.child);
+  currentRoot = wipRoot;
+  wipRoot = null;
+}
+
+function commitWork(fiber) {
+  if (!fiber) return;
+  let domParentFiber = fiber.parent;
+  while (!domParentFiber.dom) {
+    domParentFiber = domParentFiber.parent;
+  }
+  const domParent = domParentFiber.dom;
+
+  if (fiber.effectTag === "PLACEMENT" && fiber.dom != null) {
+    domParent.appendChild(fiber.dom);
+  } else if (fiber.effectTag === "UPDATE" && fiber.dom != null) {
+    updateDom(fiber.dom, fiber.alternate.props, fiber.props);
+  } else if (fiber.effectTag === "DELETION") {
+    commitDeletion(fiber, domParent);
+  }
+
+  commitWork(fiber.child);
+  commitWork(fiber.sibling);
+}
+
+function commitDeletion(fiber, domParent) {
+  if (fiber.dom) {
+    domParent.removeChild(fiber.dom);
+  } else {
+    commitDeletion(fiber.child, domParent);
+  }
+}
+
+
+// RENDER 
+
 function render(element, container) {
-  // criando o work in progress root
   wipRoot = {
     dom: container,
-    props: {
-      children: [element],
-    },
+    props: { children: [element] },
+    alternate: currentRoot,
   };
+  deletions = [];
   nextUnitOfWork = wipRoot;
 }
+
+// RECONCILIAÇÃO E TRAVESSIA (Missões 3 e 4)
 
 function updateHostComponent(fiber) {
   if (!fiber.dom) {
@@ -91,44 +196,64 @@ function updateHostComponent(fiber) {
 
 function reconcileChildren(wipFiber, elements) {
   let index = 0;
+  let oldFiber = wipFiber.alternate && wipFiber.alternate.child;
   let prevSibling = null;
 
-  while (index < elements.length) {
+  while (index < elements.length || oldFiber != null) {
     const element = elements[index];
+    let newFiber = null;
+    const sameType = oldFiber && element && element.type == oldFiber.type;
 
-    const newFiber = {
-      type: element.type,
-      props: element.props,
-      parent: wipFiber,
-      dom: null,
-    };
+    if (sameType) {
+      newFiber = {
+        type: oldFiber.type,
+        props: element.props,
+        dom: oldFiber.dom,
+        parent: wipFiber,
+        alternate: oldFiber,
+        effectTag: "UPDATE",
+      };
+    }
+    if (element && !sameType) {
+      newFiber = {
+        type: element.type,
+        props: element.props,
+        dom: null,
+        parent: wipFiber,
+        alternate: null,
+        effectTag: "PLACEMENT",
+      };
+    }
+    if (oldFiber && !sameType) {
+      oldFiber.effectTag = "DELETION";
+      deletions.push(oldFiber);
+    }
+
+    if (oldFiber) {
+      oldFiber = oldFiber.sibling;
+    }
 
     if (index === 0) {
       wipFiber.child = newFiber;
-    } else {
+    } else if (element) {
       prevSibling.sibling = newFiber;
     }
-
     prevSibling = newFiber;
     index++;
   }
 }
 
-// Missao 2
 function performUnitOfWork(fiber) {
   const isFunctionComponent = fiber.type instanceof Function;
   if (isFunctionComponent) {
+    updateFunctionComponent(fiber);
   } else {
     updateHostComponent(fiber);
   }
 
-  // tenta ir para o filho
   if (fiber.child) {
     return fiber.child;
   }
-
-  // se nao tiver filho tenta o irmao
-  // se nao tiver irmao vai pro pai, depois o tio...
   let nextFiber = fiber;
   while (nextFiber) {
     if (nextFiber.sibling) {
@@ -136,49 +261,27 @@ function performUnitOfWork(fiber) {
     }
     nextFiber = nextFiber.parent;
   }
-
-  // se chegar aqui, devolve undefined para indicar que terminou a travessia
   return undefined;
 }
 
-const Didact = { createElement, render };
+// EXPORTS E TESTES
+const Didact = { createElement, render, useState };
 export default Didact;
 
-/* teste da missao 1 comentado para evitar erro
-const element = Didact.createElement(
-  "div",
-  { style: "background: salmon; padding: 20px; border-radius: 8px;" },
-  Didact.createElement("h1", null, "Mission 1: Success! 🎉"),
-  Didact.createElement(
-    "p",
-    null,
-    "If you can see this, your DOM creation is working.",
-  ),
-);
 
+// TESTE MISSÃO 4
 const container = document.getElementById("root");
-Didact.render(element, container);
-*/
 
-console.log("--- Starting Fiber Traversal Test ---");
-
-const fiberC = { type: "C", props: {} };
-const fiberB = { type: "B", props: {}, child: fiberC };
-const fiberD = { type: "D", props: {} };
-const fiberA = { type: "A", props: {}, child: fiberB };
-
-fiberC.parent = fiberB;
-fiberB.parent = fiberA;
-fiberD.parent = fiberA;
-fiberB.sibling = fiberD;
-
-const originalUpdateHost = updateHostComponent;
-updateHostComponent = (f) => console.log("Visiting node:", f.type);
-
-let nextUnit = fiberA;
-while (nextUnit) {
-  nextUnit = performUnitOfWork(nextUnit);
+// Componente Funcional de Teste
+function Greeting(props) {
+  return Didact.createElement(
+    "h1",
+    { style: "color: green;" },
+    "Mission 4: Hello, ",
+    props.name,
+    "!"
+  );
 }
 
-console.log("--- Traversal Finished ---");
-updateHostComponent = originalUpdateHost;
+const App = Didact.createElement(Greeting, { name: "Function Components Works!" });
+Didact.render(App, container);
